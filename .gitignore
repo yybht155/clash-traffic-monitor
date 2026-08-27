@@ -1,0 +1,6 @@
+data/
+*.sqlite
+*.sqlite-*
+*.log
+*.lock
+.DS_Store
