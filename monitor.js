@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const { DatabaseSync } = require('node:sqlite');
+const { startDashboard } = require('./dashboard-server');
 
 const ROOT = __dirname;
 const DATA_DIR = path.join(ROOT, 'data');
@@ -15,6 +16,7 @@ const PIPE_PATH = process.env.MIHOMO_SOCKET || (process.platform === 'win32'
   : '/tmp/verge/verge-mihomo.sock');
 const POLL_MS = 50;
 const FLUSH_MS = 5000;
+const DASHBOARD_PORT = Number(process.env.DASHBOARD_PORT) || 8787;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -59,6 +61,18 @@ db.exec(`
     core_upload INTEGER NOT NULL DEFAULT 0,
     core_download INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS usage_intervals (
+    bucket TEXT NOT NULL,
+    route TEXT NOT NULL,
+    upload INTEGER NOT NULL DEFAULT 0,
+    download INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (bucket, route)
+  );
+  CREATE TABLE IF NOT EXISTS totals_intervals (
+    bucket TEXT PRIMARY KEY,
+    core_upload INTEGER NOT NULL DEFAULT 0,
+    core_download INTEGER NOT NULL DEFAULT 0
+  );
   CREATE TABLE IF NOT EXISTS active_connections (
     id TEXT PRIMARY KEY,
     upload INTEGER NOT NULL,
@@ -88,6 +102,20 @@ const upsertTotals = db.prepare(`
     core_upload = core_upload + excluded.core_upload,
     core_download = core_download + excluded.core_download
 `);
+const upsertUsageInterval = db.prepare(`
+  INSERT INTO usage_intervals(bucket, route, upload, download)
+  VALUES (?, ?, ?, ?)
+  ON CONFLICT(bucket, route) DO UPDATE SET
+    upload = upload + excluded.upload,
+    download = download + excluded.download
+`);
+const upsertTotalsInterval = db.prepare(`
+  INSERT INTO totals_intervals(bucket, core_upload, core_download)
+  VALUES (?, ?, ?)
+  ON CONFLICT(bucket) DO UPDATE SET
+    core_upload = core_upload + excluded.core_upload,
+    core_download = core_download + excluded.core_download
+`);
 const upsertActive = db.prepare(`
   INSERT INTO active_connections(id, upload, download, route, process, host, seen_at)
   VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -107,6 +135,8 @@ for (const row of db.prepare('SELECT * FROM active_connections').all()) {
 }
 
 let pendingUsage = new Map();
+let pendingIntervals = new Map();
+let pendingCoreIntervals = new Map();
 let pendingCoreUpload = 0;
 let pendingCoreDownload = 0;
 let lastCoreUpload = null;
@@ -117,12 +147,19 @@ let latestSeenAt = Date.now();
 let polling = false;
 let stopping = false;
 let lastError = '';
+let dashboard = null;
 
 function localDay(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function intervalBucket(date = new Date()) {
+  const minutes = Math.floor(date.getMinutes() / 15) * 15;
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  return `${localDay(date)} ${time}`;
 }
 
 function safeText(value, fallback) {
@@ -150,13 +187,18 @@ function routeName(connection = {}) {
   return safeText(connection.rule, 'UNKNOWN');
 }
 
-function addUsage(day, route, proc, host, upload, download) {
+function addUsage(day, bucket, route, proc, host, upload, download) {
   if (upload <= 0 && download <= 0) return;
   const key = JSON.stringify([day, route, proc, host]);
   const item = pendingUsage.get(key) || { day, route, process: proc, host, upload: 0, download: 0 };
   item.upload += upload;
   item.download += download;
   pendingUsage.set(key, item);
+  const intervalKey = JSON.stringify([bucket, route]);
+  const interval = pendingIntervals.get(intervalKey) || { bucket, route, upload: 0, download: 0 };
+  interval.upload += upload;
+  interval.download += download;
+  pendingIntervals.set(intervalKey, interval);
 }
 
 function requestConnections() {
@@ -182,7 +224,9 @@ async function poll() {
   try {
     const snapshot = await requestConnections();
     const now = Date.now();
-    const day = localDay();
+    const nowDate = new Date(now);
+    const day = localDay(nowDate);
+    const bucket = intervalBucket(nowDate);
     const seen = new Set();
     const connections = Array.isArray(snapshot.connections) ? snapshot.connections : [];
 
@@ -198,7 +242,7 @@ async function poll() {
       const previous = active.get(id);
       const deltaUpload = firstPoll && !previous ? 0 : Math.max(0, upload - (previous?.upload || 0));
       const deltaDownload = firstPoll && !previous ? 0 : Math.max(0, download - (previous?.download || 0));
-      addUsage(day, route, proc, host, deltaUpload, deltaDownload);
+      addUsage(day, bucket, route, proc, host, deltaUpload, deltaDownload);
       active.set(id, { id, upload, download, route, process: proc, host, seen_at: now });
     }
 
@@ -208,8 +252,16 @@ async function poll() {
 
     const coreUpload = Math.max(0, Number(snapshot.uploadTotal) || 0);
     const coreDownload = Math.max(0, Number(snapshot.downloadTotal) || 0);
-    if (lastCoreUpload !== null && coreUpload >= lastCoreUpload) pendingCoreUpload += coreUpload - lastCoreUpload;
-    if (lastCoreDownload !== null && coreDownload >= lastCoreDownload) pendingCoreDownload += coreDownload - lastCoreDownload;
+    const coreDeltaUpload = lastCoreUpload !== null && coreUpload >= lastCoreUpload ? coreUpload - lastCoreUpload : 0;
+    const coreDeltaDownload = lastCoreDownload !== null && coreDownload >= lastCoreDownload ? coreDownload - lastCoreDownload : 0;
+    pendingCoreUpload += coreDeltaUpload;
+    pendingCoreDownload += coreDeltaDownload;
+    if (coreDeltaUpload || coreDeltaDownload) {
+      const interval = pendingCoreIntervals.get(bucket) || { bucket, upload: 0, download: 0 };
+      interval.upload += coreDeltaUpload;
+      interval.download += coreDeltaDownload;
+      pendingCoreIntervals.set(bucket, interval);
+    }
     lastCoreUpload = coreUpload;
     lastCoreDownload = coreDownload;
     latestSeenIds = seen;
@@ -228,9 +280,13 @@ async function poll() {
 
 function flush() {
   const usage = pendingUsage;
+  const intervals = pendingIntervals;
+  const coreIntervals = pendingCoreIntervals;
   const coreUpload = pendingCoreUpload;
   const coreDownload = pendingCoreDownload;
   pendingUsage = new Map();
+  pendingIntervals = new Map();
+  pendingCoreIntervals = new Map();
   pendingCoreUpload = 0;
   pendingCoreDownload = 0;
 
@@ -240,6 +296,14 @@ function flush() {
     for (const item of usage.values()) {
       stage = `usage:${item.route}:${item.process}:${item.host}`;
       upsertUsage.run(item.day, item.route, item.process, item.host, item.upload, item.download);
+    }
+    for (const item of intervals.values()) {
+      stage = `interval:${item.bucket}:${item.route}`;
+      upsertUsageInterval.run(item.bucket, item.route, item.upload, item.download);
+    }
+    for (const item of coreIntervals.values()) {
+      stage = `core-interval:${item.bucket}`;
+      upsertTotalsInterval.run(item.bucket, item.upload, item.download);
     }
     if (coreUpload || coreDownload) {
       stage = 'totals';
@@ -264,6 +328,18 @@ function flush() {
       current.download += item.download;
       pendingUsage.set(key, current);
     }
+    for (const [key, item] of intervals) {
+      const current = pendingIntervals.get(key) || { ...item, upload: 0, download: 0 };
+      current.upload += item.upload;
+      current.download += item.download;
+      pendingIntervals.set(key, current);
+    }
+    for (const [key, item] of coreIntervals) {
+      const current = pendingCoreIntervals.get(key) || { ...item, upload: 0, download: 0 };
+      current.upload += item.upload;
+      current.download += item.download;
+      pendingCoreIntervals.set(key, current);
+    }
     pendingCoreUpload += coreUpload;
     pendingCoreDownload += coreDownload;
     log(`写入数据库失败[${stage}]: ${error.message}`);
@@ -276,6 +352,7 @@ function shutdown(signal) {
   clearInterval(pollTimer);
   clearInterval(flushTimer);
   flush();
+  if (dashboard) dashboard.close();
   db.close();
   try { fs.unlinkSync(LOCK_PATH); } catch {}
   log(`统计程序停止: ${signal}`);
@@ -290,6 +367,7 @@ process.on('uncaughtException', (error) => {
 });
 
 log(`统计程序启动: PID=${process.pid}`);
+dashboard = startDashboard({ dbPath: DB_PATH, log, port: DASHBOARD_PORT });
 poll();
 const pollTimer = setInterval(poll, POLL_MS);
 const flushTimer = setInterval(flush, FLUSH_MS);

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clash 流量看板</title>
+  <script>
+    if (window.location.protocol === 'file:') window.location.replace('http://127.0.0.1:8787/');
+  </script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090d12;
+      --surface: #111820;
+      --surface-2: #18222c;
+      --line: #26333e;
+      --text: #eef4f7;
+      --muted: #91a1ad;
+      --green: #61d6a5;
+      --blue: #65a9ff;
+      --orange: #ffb25f;
+      --red: #ff7185;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background:
+        radial-gradient(circle at 12% -5%, rgba(97,214,165,.11), transparent 30%),
+        radial-gradient(circle at 92% 5%, rgba(101,169,255,.10), transparent 25%),
+        var(--bg);
+      color: var(--text);
+      font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    .shell { width: min(1440px, calc(100% - 40px)); margin: 0 auto; padding: 34px 0 48px; }
+    header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 28px; }
+    h1 { margin: 0; font-size: clamp(28px, 4vw, 46px); letter-spacing: -.04em; font-weight: 760; }
+    .subtitle { color: var(--muted); margin-top: 8px; font-size: 14px; }
+    .controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+    .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+    .dot { width: 8px; height: 8px; background: var(--green); border-radius: 50%; box-shadow: 0 0 16px var(--green); }
+    input[type=date], select { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    .date-field { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding-left: 11px; }
+    .date-field span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .date-field input { border: 0; background: transparent; padding-left: 2px; }
+    .date-separator { color: var(--muted); }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
+    .card { background: rgba(17,24,32,.88); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 14px 50px rgba(0,0,0,.18); }
+    .metric { padding: 20px; min-height: 136px; position: relative; overflow: hidden; }
+    .metric::after { content: ""; position: absolute; width: 80px; height: 80px; border-radius: 50%; right: -26px; top: -28px; background: var(--accent); opacity: .1; }
+    .label { color: var(--muted); font-size: 13px; margin-bottom: 17px; }
+    .value { font-size: clamp(25px, 3vw, 38px); font-weight: 720; letter-spacing: -.04em; }
+    .split { color: var(--muted); font-size: 12px; margin-top: 12px; display: flex; gap: 13px; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(320px, .9fr); gap: 14px; margin-bottom: 14px; }
+    .panel { padding: 22px; min-width: 0; }
+    .panel-title { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 20px; }
+    h2 { margin: 0; font-size: 16px; font-weight: 650; }
+    .hint { color: var(--muted); font-size: 12px; }
+    .route-layout { min-height: 210px; display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; gap: 30px; }
+    .donut { width: 142px; aspect-ratio: 1; border-radius: 50%; background: #202a33; display: grid; place-items: center; transition: background .35s ease; justify-self: center; }
+    .donut::after { content: ""; width: 64%; aspect-ratio: 1; border-radius: 50%; background: var(--surface); grid-area: 1 / 1; }
+    .donut-center { grid-area: 1 / 1; z-index: 1; text-align: center; display: grid; gap: 3px; }
+    .donut-center strong { font-size: 17px; }
+    .donut-center span { color: var(--muted); font-size: 11px; }
+    .legend { display: grid; gap: 19px; }
+    .legend-item { display: grid; gap: 9px; min-width: 0; }
+    .legend-line { display: grid; grid-template-columns: 9px minmax(70px,1fr) auto; align-items: center; gap: 9px; font-size: 13px; }
+    .legend-name { font-weight: 600; }
+    .swatch { width: 9px; height: 9px; border-radius: 3px; }
+    .legend-value { color: var(--muted); margin-left: 3px; }
+    .line-chart { height: 210px; position: relative; }
+    .line-chart canvas { display: block; width: 100%; height: 100%; }
+    .chart-tooltip { position: absolute; display: none; pointer-events: none; min-width: 138px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: rgba(9,13,18,.96); box-shadow: 0 8px 24px rgba(0,0,0,.3); font-size: 11px; line-height: 1.65; z-index: 2; }
+    .rank { display: grid; gap: 13px; }
+    .rank-row { display: grid; grid-template-columns: minmax(120px, 1fr) 92px; gap: 14px; align-items: center; }
+    .rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; margin-bottom: 6px; }
+    .track { height: 4px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+    .fill { height: 100%; background: var(--color, var(--blue)); border-radius: inherit; }
+    .rank-value { text-align: right; font-size: 13px; color: var(--muted); }
+    .empty { color: var(--muted); font-size: 13px; padding: 28px 0; text-align: center; }
+    footer { color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; margin-top: 18px; gap: 12px; }
+    @media (max-width: 900px) {
+      .metrics { grid-template-columns: repeat(2, 1fr); }
+      .grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 580px) {
+      .shell { width: min(100% - 24px, 1440px); padding-top: 22px; }
+      header { flex-direction: column; }
+      .controls { width: 100%; justify-content: space-between; }
+      .metrics { grid-template-columns: 1fr; }
+      .metric { min-height: 118px; }
+      footer { flex-direction: column; }
+      .route-layout { grid-template-columns: 1fr; justify-items: center; gap: 18px; }
+      .legend { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div>
+        <h1>Clash 流量看板</h1>
+        <div class="subtitle">本机实时统计 · 按实际出口分类 · 数据不会离开电脑</div>
+      </div>
+      <div class="controls">
+        <div class="status"><span class="dot"></span><span id="status">正在连接</span></div>
+        <select id="range" aria-label="选择统计时间范围">
+          <option value="1">当天</option>
+          <option value="3">最近 3 天</option>
+          <option value="7">最近 7 天</option>
+          <option value="14">最近 14 天</option>
+          <option value="30">最近 30 天</option>
+          <option value="custom">自定义</option>
+        </select>
+        <label class="date-field"><span>开始</span><input id="startDay" type="date" aria-label="选择开始日期"></label>
+        <span class="date-separator">—</span>
+        <label class="date-field"><span>结束</span><input id="endDay" type="date" aria-label="选择结束日期"></label>
+      </div>
+    </header>
+
+    <section class="metrics" aria-label="流量概览">
+      <article class="card metric" style="--accent:var(--blue)"><div class="label">Mihomo 总流量</div><div class="value" id="core">—</div><div class="split" id="coreSplit"></div></article>
+      <article class="card metric" style="--accent:var(--green)"><div class="label">MESL 代理流量</div><div class="value" id="mesl">—</div><div class="split" id="meslSplit"></div></article>
+      <article class="card metric" style="--accent:var(--orange)"><div class="label">DIRECT 直连流量</div><div class="value" id="direct">—</div><div class="split" id="directSplit"></div></article>
+      <article class="card metric" style="--accent:var(--red)"><div class="label">采样覆盖率</div><div class="value" id="coverage">—</div><div class="split"><span id="gap">未分类差额 —</span></div></article>
+    </section>
+
+    <section class="grid">
+      <article class="card panel">
+        <div class="panel-title"><h2>线路分布</h2><span class="hint">代理 / 直连</span></div>
+        <div class="route-layout"><div class="donut" id="routeDonut"><div class="donut-center"><strong id="donutTotal">—</strong><span>已分类</span></div></div><div class="legend" id="routeLegend"></div></div>
+      </article>
+      <article class="card panel">
+        <div class="panel-title"><h2 id="trendTitle">流量趋势</h2><span class="hint" id="trendHint">按天</span></div>
+        <div class="line-chart" id="trend"><canvas id="trendCanvas" aria-label="流量趋势图"></canvas><div class="chart-tooltip" id="trendTooltip"></div></div>
+      </article>
+    </section>
+
+    <section class="grid">
+      <article class="card panel"><div class="panel-title"><h2>软件流量排行</h2><span class="hint">前 12</span></div><div class="rank" id="processes"></div></article>
+      <article class="card panel"><div class="panel-title"><h2>域名流量排行</h2><span class="hint">前 15</span></div><div class="rank" id="hosts"></div></article>
+    </section>
+
+    <footer><span id="updated">等待数据</span><span>每 5 秒自动刷新 · 仅监听 127.0.0.1</span></footer>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const routeColors = { MESL: 'var(--green)', DIRECT: 'var(--orange)', REJECT: 'var(--red)' };
+    let selectedEnd = new Date().toLocaleDateString('en-CA');
+    let selectedStart = selectedEnd;
+    let selectedDays = 1;
+    let currentTrend = [];
+    let currentGranularity = 'day';
+
+    function size(bytes) {
+      let n = Number(bytes) || 0;
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0;
+      while (n >= 1024 && i < units.length - 1) { n /= 1024; i += 1; }
+      return `${n.toFixed(i < 2 ? 2 : 1)} ${units[i]}`;
+    }
+    const sum = (item) => Number(item?.upload || 0) + Number(item?.download || 0);
+    const safe = (value) => String(value ?? '').replace(/[&<>'"]/g, (char) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' })[char]);
+    function splitText(item) { return `<span>↑ ${size(item?.upload)}</span><span>↓ ${size(item?.download)}</span>`; }
+    function offsetDay(day, offset) {
+      const date = new Date(`${day}T00:00:00Z`);
+      date.setUTCDate(date.getUTCDate() + offset);
+      return date.toISOString().slice(0, 10);
+    }
+    function inclusiveDays(start, end) {
+      return Math.floor((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000) + 1;
+    }
+    function syncStartFromPreset() {
+      if (selectedDays === 'custom') return;
+      selectedStart = offsetDay(selectedEnd, -Number(selectedDays) + 1);
+      $('startDay').value = selectedStart;
+    }
+    function syncPresetFromDates() {
+      const count = inclusiveDays(selectedStart, selectedEnd);
+      const matched = [1, 3, 7, 14, 30].includes(count) ? String(count) : 'custom';
+      selectedDays = matched === 'custom' ? 'custom' : Number(matched);
+      $('range').value = matched;
+    }
+
+    function renderRanks(id, rows, color) {
+      const container = $(id);
+      if (!rows.length) { container.innerHTML = '<div class="empty">这一天还没有数据</div>'; return; }
+      const max = Math.max(...rows.map(sum), 1);
+      container.innerHTML = rows.map((row) => `
+        <div class="rank-row" title="${safe(row.name)}">
+          <div><div class="rank-name">${safe(row.name)}</div><div class="track"><div class="fill" style="--color:${color};width:${Math.max(1, sum(row) / max * 100)}%"></div></div></div>
+          <div class="rank-value">${size(sum(row))}</div>
+        </div>`).join('');
+    }
+
+    function drawTrend(hoverIndex = -1) {
+      const canvas = $('trendCanvas');
+      const box = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.round(box.width * dpr));
+      canvas.height = Math.max(1, Math.round(box.height * dpr));
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      const width = box.width, height = box.height;
+      const pad = { left: 54, right: 10, top: 15, bottom: 26 };
+      const plotW = width - pad.left - pad.right, plotH = height - pad.top - pad.bottom;
+      ctx.clearRect(0, 0, width, height);
+      if (!currentTrend.length) {
+        ctx.fillStyle = '#91a1ad'; ctx.font = '13px Segoe UI'; ctx.textAlign = 'center';
+        ctx.fillText('暂无趋势数据', width / 2, height / 2); return;
+      }
+      const values = currentTrend.map(sum), max = Math.max(...values, 1);
+      const axisUnits = [['TB', 1024 ** 4], ['GB', 1024 ** 3], ['MB', 1024 ** 2], ['KB', 1024], ['B', 1]];
+      const axisUnit = axisUnits.find(([, divisor]) => max >= divisor) || axisUnits[4];
+      const axisText = (value) => value === 0 ? '0' : `${(value / axisUnit[1]).toFixed(axisUnit[1] === 1 ? 0 : 1)} ${axisUnit[0]}`;
+      ctx.strokeStyle = '#26333e'; ctx.lineWidth = 1;
+      ctx.font = '10px Segoe UI'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      for (let i = 0; i <= 3; i += 1) {
+        const y = pad.top + plotH * i / 3;
+        ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(width - pad.right, y); ctx.stroke();
+        ctx.fillStyle = '#91a1ad'; ctx.fillText(axisText(max * (1 - i / 3)), pad.left - 8, y);
+      }
+      const point = (i) => ({ x: pad.left + (currentTrend.length === 1 ? plotW / 2 : plotW * i / (currentTrend.length - 1)), y: pad.top + plotH * (1 - values[i] / max) });
+      const gradient = ctx.createLinearGradient(0, pad.top, 0, height - pad.bottom); gradient.addColorStop(0, 'rgba(101,169,255,.28)'); gradient.addColorStop(1, 'rgba(101,169,255,0)');
+      ctx.beginPath(); currentTrend.forEach((_, i) => { const p = point(i); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+      const last = point(currentTrend.length - 1), first = point(0); ctx.lineTo(last.x, height - pad.bottom); ctx.lineTo(first.x, height - pad.bottom); ctx.closePath(); ctx.fillStyle = gradient; ctx.fill();
+      ctx.beginPath(); currentTrend.forEach((_, i) => { const p = point(i); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); ctx.strokeStyle = '#65a9ff'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+      currentTrend.forEach((_, i) => {
+        const p = point(i);
+        ctx.beginPath(); ctx.arc(p.x, p.y, currentTrend.length === 1 ? 5 : 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#65a9ff'; ctx.fill();
+      });
+      const labels = Math.min(5, currentTrend.length);
+      ctx.fillStyle = '#91a1ad'; ctx.font = '10px Segoe UI'; ctx.textAlign = 'center';
+      for (let n = 0; n < labels; n += 1) { const i = labels === 1 ? 0 : Math.round(n * (currentTrend.length - 1) / (labels - 1)); const p = point(i); const label = currentGranularity === '15m' ? currentTrend[i].bucket.slice(5) : currentTrend[i].bucket.slice(5); ctx.fillText(label, p.x, height - 7); }
+      if (hoverIndex >= 0) { const p = point(hoverIndex); ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.fillStyle = '#eef4f7'; ctx.fill(); ctx.strokeStyle = '#65a9ff'; ctx.lineWidth = 2; ctx.stroke(); }
+    }
+
+    function render(data) {
+      const coreTotal = sum(data.core);
+      const classified = sum(data.total);
+      const byRoute = Object.fromEntries(data.routes.map((row) => [row.name, row]));
+      const mesl = byRoute.MESL || { upload: 0, download: 0 };
+      const direct = byRoute.DIRECT || { upload: 0, download: 0 };
+      const gap = Math.max(0, coreTotal - classified);
+      const coverage = coreTotal ? Math.min(100, classified / coreTotal * 100) : 100;
+
+      $('core').textContent = size(coreTotal); $('coreSplit').innerHTML = splitText(data.core);
+      $('mesl').textContent = size(sum(mesl)); $('meslSplit').innerHTML = splitText(mesl);
+      $('direct').textContent = size(sum(direct)); $('directSplit').innerHTML = splitText(direct);
+      $('coverage').textContent = `${coverage.toFixed(1)}%`; $('gap').textContent = `未分类差额 ${size(gap)}`;
+      $('trendTitle').textContent = '流量趋势';
+      $('trendHint').textContent = data.trendGranularity === '15m' ? '每 15 分钟' : '按天';
+
+      const routeTotal = Math.max(data.routes.reduce((n, row) => n + sum(row), 0), 1);
+      let angle = 0;
+      const stops = data.routes.map((row) => { const start = angle; angle += sum(row) / routeTotal * 100; return `${routeColors[row.name] || 'var(--blue)'} ${start}% ${angle}%`; });
+      $('routeDonut').style.background = stops.length ? `conic-gradient(${stops.join(',')})` : '#202a33';
+      $('donutTotal').textContent = size(classified);
+      $('routeLegend').innerHTML = data.routes.length ? data.routes.map((row) => {
+        const percent = sum(row) / routeTotal * 100;
+        const color = routeColors[row.name] || 'var(--blue)';
+        return `<div class="legend-item"><div class="legend-line"><span class="swatch" style="background:${color}"></span><span class="legend-name">${safe(row.name)}</span><span class="legend-value">${size(sum(row))} · ${percent.toFixed(1)}%</span></div><div class="track"><div class="fill" style="--color:${color};width:${Math.max(1, percent)}%"></div></div></div>`;
+      }).join('') : '<div class="empty">暂无线路数据</div>';
+
+      currentTrend = data.trend;
+      currentGranularity = data.trendGranularity;
+      drawTrend();
+      renderRanks('processes', data.processes, 'var(--blue)');
+      renderRanks('hosts', data.hosts, 'var(--green)');
+
+      selectedStart = data.startDay;
+      selectedEnd = data.day;
+      $('startDay').value = selectedStart;
+      $('endDay').value = selectedEnd;
+      const isCurrent = data.day === new Date().toLocaleDateString('en-CA');
+      $('status').textContent = isCurrent ? `${data.days === 1 ? '实时' : `近 ${data.days} 天`} · ${data.state.active_connections || 0} 个连接` : `${data.startDay} 至 ${data.day}`;
+      $('updated').textContent = `最近更新 ${new Date(data.generatedAt).toLocaleTimeString('zh-CN', { hour12: false })}`;
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch(`/api/summary?start=${encodeURIComponent(selectedStart)}&end=${encodeURIComponent(selectedEnd)}`, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        render(await response.json());
+      } catch (error) {
+        $('status').textContent = '连接失败';
+        $('updated').textContent = `读取失败：${error.message}`;
+      }
+    }
+
+    $('startDay').value = selectedStart;
+    $('endDay').value = selectedEnd;
+    $('startDay').addEventListener('change', (event) => {
+      const next = event.target.value || selectedStart;
+      if (next > selectedEnd) { selectedEnd = next; $('endDay').value = next; }
+      selectedStart = next;
+      syncPresetFromDates();
+      refresh();
+    });
+    $('endDay').addEventListener('change', (event) => {
+      selectedEnd = event.target.value || selectedEnd;
+      if (selectedDays === 'custom') {
+        if (selectedStart > selectedEnd) { selectedStart = selectedEnd; $('startDay').value = selectedStart; }
+        syncPresetFromDates();
+      } else {
+        syncStartFromPreset();
+      }
+      refresh();
+    });
+    $('range').addEventListener('change', (event) => {
+      selectedDays = event.target.value === 'custom' ? 'custom' : Number(event.target.value);
+      syncStartFromPreset();
+      refresh();
+    });
+    $('trendCanvas').addEventListener('mousemove', (event) => {
+      if (!currentTrend.length) return;
+      const box = $('trendCanvas').getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (event.clientX - box.left - 54) / Math.max(1, box.width - 64)));
+      const index = Math.round(ratio * (currentTrend.length - 1));
+      const row = currentTrend[index], tooltip = $('trendTooltip');
+      tooltip.innerHTML = `<strong>${safe(row.bucket)}</strong><br>总计 ${size(sum(row))}<br>↑ ${size(row.upload)}　↓ ${size(row.download)}`;
+      tooltip.style.display = 'block';
+      tooltip.style.left = `${Math.min(box.width - 150, Math.max(4, event.clientX - box.left + 10))}px`;
+      tooltip.style.top = `${Math.max(4, event.clientY - box.top - 68)}px`;
+      drawTrend(index);
+    });
+    $('trendCanvas').addEventListener('mouseleave', () => { $('trendTooltip').style.display = 'none'; drawTrend(); });
+    window.addEventListener('resize', () => drawTrend());
+    refresh();
+    setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

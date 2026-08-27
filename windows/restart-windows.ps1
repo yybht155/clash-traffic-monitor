@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
 $taskName = 'Clash Traffic Monitor'
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$windowsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $windowsDir
 $lockPath = Join-Path $root 'data\monitor.lock'
 
 Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue

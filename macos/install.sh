@@ -22,6 +22,8 @@ mkdir -p "$APP_DIR" "$DATA_DIR" "$HOME/Library/LaunchAgents"
 ditto "$SOURCE_DIR/monitor.js" "$APP_DIR/monitor.js"
 ditto "$SOURCE_DIR/report.js" "$APP_DIR/report.js"
 ditto "$SOURCE_DIR/self-test.js" "$APP_DIR/self-test.js"
+ditto "$SOURCE_DIR/dashboard-server.js" "$APP_DIR/dashboard-server.js"
+ditto "$SOURCE_DIR/dashboard" "$APP_DIR/dashboard"
 
 plutil -create xml "$PLIST_PATH"
 plutil -insert Label -string "$LABEL" "$PLIST_PATH"
@@ -43,4 +45,5 @@ echo "控制 Socket：$SOCKET_PATH"
 "$NODE_PATH" "$APP_DIR/self-test.js"
 echo
 "$NODE_PATH" "$APP_DIR/report.js"
-
+echo
+echo "动态看板：http://127.0.0.1:8787"

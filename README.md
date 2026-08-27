@@ -14,13 +14,27 @@
 
 ## 查看报告
 
-双击 `view-report.cmd` 查看今天。也可以在命令行传入日期：
+Windows 双击 `windows/Clash流量看板.url`（或 `windows/open-dashboard.cmd`）打开动态看板：`http://127.0.0.1:8787`。页面每 5 秒刷新，支持开始/结束日期与 1/3/7/14/30 天预设双向联动、线路环形占比、流量趋势、软件和域名排行。1～3 天范围在时段数据覆盖完整时按 15 分钟显示，否则自动回退为按天显示；7 天及以上按天显示。15 分钟明细从升级后开始记录，旧数据仍按天展示。
+
+Windows 后台采集和每分钟健康检查均通过无窗口方式启动，不会周期性弹出命令行窗口。
+
+也可以双击 `windows/view-report.cmd` 查看文字版报告，或在命令行传入日期：
 
 ```text
-view-report.cmd 2026-08-27
+windows\view-report.cmd 2026-08-27
 ```
 
-如果修改程序后需要重启，请运行 `restart-windows.ps1`。不要只在任务计划程序里点“结束”，否则 Windows 可能留下已隐藏的子进程。
+如果修改程序后需要重启，请运行 `windows/restart-windows.ps1`。不要只在任务计划程序里点“结束”，否则 Windows 可能留下已隐藏的子进程。
+
+Windows 使用两个当前用户任务：`Clash Traffic Monitor` 负责常驻采集，`Clash Traffic Monitor Watchdog` 每分钟检查进程和页面健康状态，异常时自动恢复。
+
+首次配置可运行 `windows/install.ps1`；它会创建两个当前用户任务并执行页面健康检查。`windows/uninstall.ps1` 会停止进程并移除任务，但保留 SQLite 数据库。
+
+## 目录结构
+
+- 根目录：Windows/macOS 共用的采集、SQLite、报表和动态页面代码
+- `windows/`：Windows 安装、常驻、守护、重启和查看入口
+- `macos/`：macOS LaunchAgent 安装、卸载和查看入口
 
 ## 统计口径
 
@@ -29,3 +43,5 @@ view-report.cmd 2026-08-27
 当前 Windows 配置只有一个代理供应商 MESL，因此所有非 `DIRECT`、非 `REJECT` 的策略组流量（包括 AI、Google、Final）都归入 `MESL`。
 
 程序也支持 macOS，默认读取 `/tmp/verge/verge-mihomo.sock`。如果 Clash Verge 使用其他 Unix Socket，可通过 `MIHOMO_SOCKET` 环境变量指定。
+
+仪表盘默认只监听 `127.0.0.1:8787`，局域网中的其他设备无法访问，也不会上传统计数据。可通过 `DASHBOARD_PORT` 环境变量修改端口。

@@ -10,6 +10,7 @@ const dbPath = path.join(root, 'data', 'traffic.sqlite');
 const socketPath = process.env.MIHOMO_SOCKET || (process.platform === 'win32'
   ? '\\\\.\\pipe\\verge-mihomo'
   : '/tmp/verge/verge-mihomo.sock');
+const dashboardPort = Number(process.env.DASHBOARD_PORT) || 8787;
 let failures = 0;
 
 function check(ok, label, detail = '') {
@@ -31,6 +32,21 @@ function getConnections() {
     req.on('timeout', () => req.destroy(new Error('读取超时')));
     req.on('error', reject);
     req.end();
+  });
+}
+
+function getDashboardHealth() {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ hostname: '127.0.0.1', port: dashboardPort, path: '/healthz', timeout: 3000 }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, body: JSON.parse(body) }); }
+        catch { reject(new Error('仪表盘返回内容不是 JSON')); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('仪表盘读取超时')));
+    req.on('error', reject);
   });
 }
 
@@ -60,8 +76,14 @@ async function main() {
     check(false, 'Mihomo 本地接口', error.code || error.message);
   }
 
+  try {
+    const result = await getDashboardHealth();
+    check(result.status === 200 && result.body.ok === true, '本地动态看板', `HTTP ${result.status}`);
+  } catch (error) {
+    check(false, '本地动态看板', error.code || error.message);
+  }
+
   process.exitCode = failures ? 1 : 0;
 }
 
 main();
-
