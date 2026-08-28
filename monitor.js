@@ -86,6 +86,9 @@ db.exec(`
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  CREATE INDEX IF NOT EXISTS idx_usage_daily_process_day ON usage_daily(process, day);
+  CREATE INDEX IF NOT EXISTS idx_usage_daily_host_day ON usage_daily(host, day);
+  PRAGMA optimize;
 `);
 
 const upsertUsage = db.prepare(`
